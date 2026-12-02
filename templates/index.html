@@ -138,39 +138,6 @@
     .toast{position:fixed;bottom:36px;left:50%;transform:translateX(-50%);padding:8px 14px;background:var(--bg3);border:1px solid var(--border);border-radius:4px;font-size:12px;display:none;z-index:100}
     .toast.show{display:block}
 
-    .ctx-menu{
-      position:fixed;z-index:200;min-width:170px;
-      background:var(--bg3);border:1px solid var(--border);border-radius:4px;
-      padding:3px 0;box-shadow:0 4px 14px #000a;font-size:12px
-    }
-    .ctx-item{padding:5px 12px;cursor:pointer;white-space:nowrap;color:var(--text)}
-    .ctx-item:hover{background:var(--accent);color:#fff}
-    .ctx-item.danger{color:var(--red)}
-    .ctx-item.danger:hover{background:#4a2b2b;color:var(--red)}
-
-    /* Modal abrir carpeta */
-    .modal-backdrop{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:150}
-    .modal-backdrop.show{display:flex}
-    .modal{background:var(--bg2);border:1px solid var(--border);border-radius:6px;width:min(680px,92vw);max-height:80vh;display:flex;flex-direction:column;box-shadow:0 10px 40px #000a}
-    .modal-head{padding:10px 14px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center}
-    .modal-head h3{margin:0;font-size:13px;color:#fff;font-weight:600}
-    .modal-head .close-x{border:0;background:transparent;color:var(--text2);font-size:18px;line-height:1}
-    .modal-body{padding:10px 14px;overflow:auto;flex:1;min-height:240px}
-    .path-bar{display:flex;gap:6px;margin-bottom:8px}
-    .path-bar input{flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:4px;background:var(--bg);font-size:12px;color:#eee}
-    .path-bar button{padding:6px 10px;border:1px solid var(--border);border-radius:4px;background:var(--bg3);font-size:12px}
-    .browse-list{display:flex;flex-direction:column;gap:2px}
-    .browse-item{padding:5px 8px;border-radius:3px;font-size:12px;cursor:pointer;display:flex;align-items:center;gap:6px}
-    .browse-item:hover{background:var(--bg3)}
-    .browse-item .name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .browse-item.disabled{opacity:.5;cursor:default}
-    .modal-foot{padding:10px 14px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:space-between;align-items:center}
-    .modal-foot .recent{font-size:11px;color:var(--text2);max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .modal-foot .actions{display:flex;gap:6px}
-    .modal-foot button{padding:6px 12px;border-radius:4px;border:1px solid var(--border);background:var(--bg3);font-size:12px}
-    .modal-foot button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-    .modal-foot button.primary:hover{background:var(--accent-h)}
-
     @media(max-width:900px){
       .app{grid-template-columns:0 1fr 340px}
       .app .sidebar{position:fixed;z-index:5;left:0;top:40px;bottom:22px;width:240px}
@@ -186,14 +153,13 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg>
         Code Studio
       </div>
-      <button id="open-workspace" title="Abrir carpeta">📂 Abrir carpeta</button>
+      <button id="open-workspace" title="Abrir carpeta de tu PC">📂 Abrir carpeta</button>
       <span class="workspace-name" id="workspace-name">Sin carpeta abierta</span>
       <div class="mode-toggle" role="group" aria-label="Modo">
         <button id="mode-chat" class="active" title="Chat normal">Chat</button>
         <button id="mode-edit" title="Edición de archivos (Copilot)">Editar</button>
       </div>
       <div class="spacer"></div>
-      <button id="refresh-tree" title="Recargar árbol">↻</button>
       <button id="save-file" class="primary" title="Guardar (Ctrl+S)">Guardar</button>
       <button id="toggle-chat" title="Mostrar/ocultar chat">💬</button>
     </header>
@@ -214,7 +180,7 @@
       <div class="tabs" id="tabs"></div>
       <div class="editor-host" id="editor-host">
         <div class="empty-editor" id="empty-editor">
-          <div id="empty-msg">Abre una carpeta para empezar</div>
+          <div id="empty-msg">Abre una carpeta de tu PC para empezar</div>
           <button class="open-ws-btn" id="empty-open-ws">📂 Abrir carpeta</button>
         </div>
       </div>
@@ -230,7 +196,7 @@
       <div class="composer">
         <div class="image-preview-list" id="image-preview-list"></div>
         <div id="attach-chips"></div>
-        <textarea id="message-input" placeholder="Pide cambios o haz preguntas… (@ruta para referenciar archivo)"></textarea>
+        <textarea id="message-input" placeholder="Pide cambios o haz preguntas…"></textarea>
         <div class="row">
           <button id="attach-text" title="Adjuntar texto/código">📎</button>
           <button id="attach-image" title="Adjuntar imagen">🖼</button>
@@ -254,37 +220,19 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <!-- Modal abrir carpeta -->
-  <div class="modal-backdrop" id="open-ws-modal">
-    <div class="modal">
-      <div class="modal-head">
-        <h3>Abrir carpeta</h3>
-        <button class="close-x" id="open-ws-close" title="Cerrar">×</button>
-      </div>
-      <div class="modal-body">
-        <div class="path-bar">
-          <button id="browse-home" title="Ir al home">🏠</button>
-          <button id="browse-up" title="Subir">⬆</button>
-          <input type="text" id="browse-path" placeholder="/ruta/a/carpeta">
-          <button id="browse-go">Ir</button>
-        </div>
-        <div class="browse-list" id="browse-list"></div>
-      </div>
-      <div class="modal-foot">
-        <span class="recent" id="recent-ws"></span>
-        <div class="actions">
-          <button id="open-ws-cancel">Cancelar</button>
-          <button id="open-ws-confirm" class="primary">Abrir esta carpeta</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <script>
     window.APP_CONFIG = {
       apiBase: '',
       defaultSystemPrompt: 'Eres un asistente experto en código. Responde con claridad y usa código limpio cuando sea útil.'
     };
   </script>
+  
+  <!-- IMPORTANTE: El editor debe ser un módulo para usar la API de carpetas -->
+  <script type="module" src="/static/editor-local.js"></script>
+  
+  <!-- El resto de scripts son normales -->
+  <script src="/static/chat.js" defer></script>
+  <script src="/static/chat-enhancements.js" defer></script>
+  <script src="/static/multimodal.js" defer></script>
 </body>
 </html>
