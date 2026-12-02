@@ -3,6 +3,7 @@ import binascii
 import json
 import os
 import re
+import shutil
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -20,8 +21,6 @@ app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 15 * 1024 * 1024
 
 DB_PATH = Path(os.environ.get('CHAT_DB_PATH', Path(__file__).with_name('chat_history.db')))
-PROJECT_ROOT = Path(os.environ.get('PROJECT_ROOT', Path(__file__).with_name('workspace'))).resolve()
-PROJECT_ROOT.mkdir(parents=True, exist_ok=True)
 
 CODER_MODEL = os.environ.get('OLLAMA_MODEL', 'qwen2.5-coder:14b')
 VISION_MODEL = os.environ.get('OLLAMA_VISION_MODEL', 'qwen2.5vl:3b')
@@ -53,7 +52,7 @@ MAX_IMAGES = 3
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_TOTAL_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_EDIT_BYTES = 2 * 1024 * 1024
-MAX_TREE_ENTRIES = 800
+MAX_TREE_ENTRIES = 2000
 
 TEXT_EXTENSIONS = {
     '.py', '.js', '.ts', '.jsx', '.tsx', '.html', '.htm', '.css', '.json',
@@ -111,17 +110,63 @@ def init_db():
             created_at TEXT NOT NULL,
             applied INTEGER NOT NULL DEFAULT 0)''')
         conn.execute('CREATE INDEX IF NOT EXISTS idx_patches_conv ON pending_patches(conv_id)')
+        conn.execute('''CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY, value TEXT NOT NULL)''')
+        conn.execute('''CREATE TABLE IF NOT EXISTS recent_workspaces (
+            path TEXT PRIMARY KEY, opened_at TEXT NOT NULL)''')
 
 
 init_db()
 
 
-def safe_path(relative: str) -> Path:
-    if not relative or relative.startswith('/') or '..' in Path(relative).parts:
+# ---------------------------------------------------------------------------
+# Workspace activo (carpeta abierta)
+# ---------------------------------------------------------------------------
+
+def get_active_workspace() -> Path | None:
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key = 'active_workspace'"
+        ).fetchone()
+    if not row or not row['value']:
+        return None
+    path = Path(row['value']).expanduser()
+    if not path.is_dir():
+        return None
+    return path.resolve()
+
+
+def set_active_workspace(path: Path) -> None:
+    with get_db() as conn:
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('active_workspace', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(path),),
+        )
+        conn.execute(
+            "INSERT INTO recent_workspaces (path, opened_at) VALUES (?, ?) "
+            "ON CONFLICT(path) DO UPDATE SET opened_at = excluded.opened_at",
+            (str(path), now_iso()),
+        )
+
+
+def require_workspace() -> Path:
+    root = get_active_workspace()
+    if root is None:
+        raise ValueError('No hay carpeta abierta. Abre una carpeta primero.')
+    return root
+
+
+def safe_path(relative: str, root: Path | None = None) -> Path:
+    root = root or require_workspace()
+    if relative is None:
+        relative = ''
+    relative = str(relative).strip().replace('\\', '/')
+    if relative.startswith('/') or '..' in Path(relative).parts:
         raise ValueError('Ruta no permitida.')
-    target = (PROJECT_ROOT / relative).resolve()
-    if PROJECT_ROOT not in target.parents and target != PROJECT_ROOT:
-        raise ValueError('Ruta fuera del proyecto.')
+    target = (root / relative).resolve()
+    if target != root and root not in target.parents:
+        raise ValueError('Ruta fuera del workspace.')
     return target
 
 
@@ -135,29 +180,84 @@ def is_text_file(path: Path) -> bool:
     return path.suffix.lower() in TEXT_EXTENSIONS
 
 
-@app.after_request
-def add_chat_ui_enhancements(response):
-    if response.mimetype == 'text/html' and response.status_code == 200:
-        html = response.get_data(as_text=True)
-        scripts = (
-            '<script src="/static/editor.js" defer></script>'
-            '<script src="/static/chat.js" defer></script>'
-            '<script src="/static/chat-enhancements.js" defer></script>'
-            '<script src="/static/multimodal.js" defer></script>'
-        )
-        if '</body>' in html and '/static/editor.js' not in html:
-            response.set_data(html.replace('</body>', f'{scripts}</body>'))
-    return response
+# ---------------------------------------------------------------------------
+# Workspace endpoints
+# ---------------------------------------------------------------------------
+
+@app.get('/api/workspace')
+def workspace_info():
+    root = get_active_workspace()
+    with get_db() as conn:
+        recent = conn.execute(
+            'SELECT path, opened_at FROM recent_workspaces ORDER BY opened_at DESC LIMIT 10'
+        ).fetchall()
+    return jsonify({
+        'active': str(root) if root else None,
+        'recent': [dict(r) for r in recent],
+    })
 
 
-@app.errorhandler(RequestEntityTooLarge)
-def too_large(_error):
-    return jsonify({'error': 'La solicitud supera el límite de 15 MB.'}), 413
+@app.post('/api/workspace/open')
+def workspace_open():
+    data = request.get_json(silent=True) or {}
+    raw = str(data.get('path', '')).strip()
+    if not raw:
+        return jsonify({'error': 'Falta la ruta.'}), 400
+    path = Path(raw).expanduser()
+    if not path.exists():
+        return jsonify({'error': 'La carpeta no existe.'}), 404
+    if not path.is_dir():
+        return jsonify({'error': 'La ruta no es una carpeta.'}), 400
+    path = path.resolve()
+    set_active_workspace(path)
+    return jsonify({'active': str(path)})
 
 
-@app.get('/')
-def index():
-    return render_template('index.html')
+@app.post('/api/workspace/close')
+def workspace_close():
+    with get_db() as conn:
+        conn.execute("DELETE FROM settings WHERE key = 'active_workspace'")
+    return jsonify({'active': None})
+
+
+@app.get('/api/workspace/browse')
+def workspace_browse():
+    """Explorador del sistema para elegir carpeta (estilo diálogo 'Abrir carpeta')."""
+    raw = request.args.get('path', '').strip()
+    if raw:
+        base = Path(raw).expanduser()
+        if not base.exists() or not base.is_dir():
+            return jsonify({'error': 'Carpeta no válida.'}), 404
+        base = base.resolve()
+    else:
+        base = Path.home()
+
+    parent = base.parent if base != base.parent else None
+
+    try:
+        children = []
+        for entry in sorted(base.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+            if entry.name.startswith('.'):
+                continue
+            try:
+                children.append({
+                    'name': entry.name,
+                    'path': str(entry),
+                    'kind': 'dir' if entry.is_dir() else 'file',
+                })
+            except OSError:
+                continue
+    except PermissionError:
+        return jsonify({'error': 'Sin permiso para leer esta carpeta.'}), 403
+    except OSError as error:
+        return jsonify({'error': f'No se pudo leer: {error}'}), 500
+
+    return jsonify({
+        'path': str(base),
+        'parent': str(parent) if parent else None,
+        'home': str(Path.home()),
+        'children': children,
+    })
 
 
 # ---------------------------------------------------------------------------
@@ -209,25 +309,51 @@ def get_messages(conv_id):
 
 
 # ---------------------------------------------------------------------------
-# Sistema de archivos del proyecto
+# Sistema de archivos del workspace
 # ---------------------------------------------------------------------------
 
 @app.get('/api/fs/tree')
 def fs_tree():
+    try:
+        root = require_workspace()
+    except ValueError as error:
+        return jsonify({'error': str(error)}), 409
+
     entries = []
     try:
-        for root, dirs, files in os.walk(PROJECT_ROOT):
-            dirs[:] = [d for d in dirs if d not in IGNORED_DIRS and not d.startswith('.')]
-            rel_root = Path(root).relative_to(PROJECT_ROOT)
-            for name in sorted(files):
-                if name.startswith('.'):
-                    continue
-                path = Path(root) / name
+        for current_root, dirs, files in os.walk(root):
+            dirs[:] = [
+                d for d in dirs
+                if d not in IGNORED_DIRS and not d.startswith('.')
+            ]
+            rel_root = Path(current_root).relative_to(root)
+
+            for name in sorted(dirs):
                 rel = str(rel_root / name) if rel_root != Path('.') else name
                 entries.append({
                     'path': rel.replace('\\', '/'),
                     'name': name,
-                    'size': path.stat().st_size,
+                    'kind': 'dir',
+                    'size': 0,
+                    'is_text': False,
+                })
+                if len(entries) >= MAX_TREE_ENTRIES:
+                    break
+
+            for name in sorted(files):
+                if name.startswith('.'):
+                    continue
+                path = Path(current_root) / name
+                rel = str(rel_root / name) if rel_root != Path('.') else name
+                try:
+                    size = path.stat().st_size
+                except OSError:
+                    continue
+                entries.append({
+                    'path': rel.replace('\\', '/'),
+                    'name': name,
+                    'kind': 'file',
+                    'size': size,
                     'is_text': is_text_file(path),
                 })
                 if len(entries) >= MAX_TREE_ENTRIES:
@@ -236,14 +362,16 @@ def fs_tree():
                 break
     except Exception as error:
         return jsonify({'error': f'No se pudo leer el árbol: {error}'}), 500
-    return jsonify({'root': str(PROJECT_ROOT), 'entries': entries})
+
+    return jsonify({'root': str(root), 'entries': entries})
 
 
 @app.get('/api/fs/read')
 def fs_read():
     rel = request.args.get('path', '')
     try:
-        path = safe_path(rel)
+        root = require_workspace()
+        path = safe_path(rel, root)
     except ValueError as error:
         return jsonify({'error': str(error)}), 400
     if not path.exists() or not path.is_file():
@@ -277,7 +405,8 @@ def fs_write():
         return jsonify({'error': 'El contenido supera 2 MB.'}), 413
 
     try:
-        path = safe_path(rel)
+        root = require_workspace()
+        path = safe_path(rel, root)
     except ValueError as error:
         return jsonify({'error': str(error)}), 400
 
@@ -311,13 +440,108 @@ def fs_write():
     return jsonify({'success': True, 'path': rel, 'size': len(content.encode('utf-8'))})
 
 
+@app.post('/api/fs/create')
+def fs_create():
+    data = request.get_json(silent=True) or {}
+    rel = str(data.get('path', '')).strip()
+    kind = str(data.get('kind', 'file')).strip()
+    if kind not in ('file', 'dir'):
+        return jsonify({'error': 'kind debe ser "file" o "dir".'}), 400
+    try:
+        root = require_workspace()
+        target = safe_path(rel, root)
+    except ValueError as error:
+        return jsonify({'error': str(error)}), 400
+
+    if target.exists():
+        return jsonify({'error': 'Ya existe.'}), 409
+    if target == root:
+        return jsonify({'error': 'Ruta inválida.'}), 400
+
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if kind == 'dir':
+            target.mkdir()
+        else:
+            if not is_text_file(target):
+                return jsonify({'error': 'Extensión no editable como texto.'}), 415
+            target.write_text('', encoding='utf-8')
+    except OSError as error:
+        return jsonify({'error': f'No se pudo crear: {error}'}), 500
+
+    return jsonify({'success': True, 'path': rel, 'kind': kind}), 201
+
+
+@app.post('/api/fs/rename')
+def fs_rename():
+    data = request.get_json(silent=True) or {}
+    src_rel = str(data.get('from', '')).strip()
+    dst_rel = str(data.get('to', '')).strip()
+    try:
+        root = require_workspace()
+        src = safe_path(src_rel, root)
+        dst = safe_path(dst_rel, root)
+    except ValueError as error:
+        return jsonify({'error': str(error)}), 400
+
+    if src == root or dst == root:
+        return jsonify({'error': 'No se puede renombrar la raíz del workspace.'}), 400
+    if not src.exists():
+        return jsonify({'error': 'El origen no existe.'}), 404
+    if dst.exists():
+        return jsonify({'error': 'El destino ya existe.'}), 409
+    if src.is_file() and not is_text_file(dst):
+        return jsonify({'error': 'Extensión destino no editable.'}), 415
+
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        src.rename(dst)
+    except OSError as error:
+        return jsonify({'error': f'No se pudo renombrar: {error}'}), 500
+
+    return jsonify({'success': True, 'from': src_rel, 'to': dst_rel})
+
+
+@app.post('/api/fs/remove')
+def fs_remove():
+    data = request.get_json(silent=True) or {}
+    rel = str(data.get('path', '')).strip()
+    recursive = bool(data.get('recursive'))
+    try:
+        root = require_workspace()
+        target = safe_path(rel, root)
+    except ValueError as error:
+        return jsonify({'error': str(error)}), 400
+
+    if target == root:
+        return jsonify({'error': 'No se puede borrar la raíz del workspace.'}), 400
+    if not target.exists():
+        return jsonify({'error': 'No existe.'}), 404
+
+    try:
+        if target.is_dir():
+            if not recursive and any(target.iterdir()):
+                return jsonify({
+                    'error': 'La carpeta no está vacía. Usa recursive=true.'
+                }), 409
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+    except OSError as error:
+        return jsonify({'error': f'No se pudo borrar: {error}'}), 500
+
+    return jsonify({'success': True, 'path': rel})
+
+
 @app.post('/api/fs/delete')
 def fs_delete():
+    """Compatibilidad con el flujo de patches del chat."""
     data = request.get_json(silent=True) or {}
     rel = str(data.get('path', ''))
     patch_id = data.get('patch_id')
     try:
-        path = safe_path(rel)
+        root = require_workspace()
+        path = safe_path(rel, root)
     except ValueError as error:
         return jsonify({'error': str(error)}), 400
 
@@ -343,21 +567,28 @@ def fs_search():
     query = request.args.get('q', '').strip()
     if len(query) < 2:
         return jsonify({'error': 'Consulta demasiado corta.'}), 400
+    try:
+        root = require_workspace()
+    except ValueError as error:
+        return jsonify({'error': str(error)}), 409
+
     results = []
     lowered = query.lower()
-    for root, dirs, files in os.walk(PROJECT_ROOT):
+    for current_root, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if d not in IGNORED_DIRS and not d.startswith('.')]
         for name in files:
-            path = Path(root) / name
-            if not is_text_file(path) or path.stat().st_size > MAX_EDIT_BYTES:
+            path = Path(current_root) / name
+            if not is_text_file(path):
                 continue
             try:
+                if path.stat().st_size > MAX_EDIT_BYTES:
+                    continue
                 text = path.read_text(encoding='utf-8-sig', errors='ignore')
             except Exception:
                 continue
             for lineno, line in enumerate(text.splitlines(), 1):
                 if lowered in line.lower():
-                    rel = str(path.relative_to(PROJECT_ROOT)).replace('\\', '/')
+                    rel = str(path.relative_to(root)).replace('\\', '/')
                     results.append({
                         'path': rel,
                         'line': lineno,
@@ -512,7 +743,6 @@ def validate_images(raw_images):
 
 
 def analyze_images_with_vision(images, user_message):
-    """El modelo de visión describe las imágenes; el coder las usará como contexto."""
     prompt = (
         'Analiza las imágenes adjuntas y responde como apoyo técnico para otro modelo '
         'que escribirá código. Si son capturas de código, transcribe el código legible, '
@@ -537,11 +767,17 @@ def analyze_images_with_vision(images, user_message):
 
 def build_project_context(open_path: str | None, referenced_paths: list[str]) -> str:
     parts = []
+    try:
+        root = require_workspace()
+    except ValueError:
+        return 'No hay carpeta abierta.'
+
+    parts.append(f'Carpeta abierta: {root}')
     parts.append('Árbol del proyecto (rutas relativas):')
     try:
-        for root, dirs, files in os.walk(PROJECT_ROOT):
+        for current_root, dirs, files in os.walk(root):
             dirs[:] = [d for d in dirs if d not in IGNORED_DIRS and not d.startswith('.')]
-            rel_root = Path(root).relative_to(PROJECT_ROOT)
+            rel_root = Path(current_root).relative_to(root)
             for name in sorted(files):
                 if name.startswith('.'):
                     continue
@@ -557,7 +793,7 @@ def build_project_context(open_path: str | None, referenced_paths: list[str]) ->
 
     for rel in targets[:5]:
         try:
-            path = safe_path(rel)
+            path = safe_path(rel, root)
         except ValueError:
             continue
         if not path.exists() or not is_text_file(path):
@@ -578,7 +814,6 @@ def build_project_context(open_path: str | None, referenced_paths: list[str]) ->
 # ---------------------------------------------------------------------------
 
 def extract_patches(text: str):
-    """Devuelve (texto_sin_bloques, [(kind, path, content_or_none), ...])."""
     patches = []
     for match in PATCH_BLOCK_RE.finditer(text):
         patches.append(('patch', match.group(1), match.group(2)))
@@ -692,7 +927,6 @@ def chat():
                     'content': 'Contexto del proyecto:\n' + project_context,
                 })
 
-            # 1) Visión si hay imágenes (modelo visual trabaja en conjunto con el coder)
             if images:
                 yield emit({
                     'type': 'status',
@@ -724,7 +958,6 @@ def chat():
 
             prompt_messages.extend(recent)
 
-            # 2) Generación con el coder, con búsqueda web de rescate si falla
             yield emit({
                 'type': 'status',
                 'phase': 'generating',
@@ -747,7 +980,6 @@ def chat():
                     if not token:
                         continue
                     patch_buffer += token
-                    # Emitir solo lo que está fuera de bloques <<<PATCH>>> / <<<DELETE>>>
                     while True:
                         start_patch = patch_buffer.find('<<<PATCH')
                         start_del = patch_buffer.find('<<<DELETE')
@@ -766,7 +998,6 @@ def chat():
                                 yield emit({'type': 'token', 'content': visible})
                             patch_buffer = patch_buffer[first:]
                             continue
-                        # patch_buffer empieza con <<< ... esperar cierre
                         end_patch = patch_buffer.find('<<<END>>>')
                         if start_del == 0:
                             end_del = patch_buffer.find('>>>')
@@ -774,7 +1005,6 @@ def chat():
                                 inside_patch = True
                                 break
                             inside_patch = True
-                            # bloque DELETE completo
                             block = patch_buffer[:end_del + 3]
                             patch_buffer = patch_buffer[end_del + 3:]
                             cleaned, patches = extract_patches(block)
@@ -844,7 +1074,6 @@ def chat():
                     })
                     return
 
-            # Procesar buffer residual (por si quedó un patch sin cerrar)
             if patch_buffer.strip():
                 cleaned, patches = extract_patches(patch_buffer)
                 if cleaned and not full_response:
@@ -876,7 +1105,8 @@ def chat():
 
 def emit_patch_event(kind, rel_path, content, conv_id):
     try:
-        path = safe_path(rel_path)
+        root = require_workspace()
+        path = safe_path(rel_path, root)
     except ValueError:
         return (
             'error',
