@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e1e1e">
+  <title>Code Studio</title>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/atom-one-dark.min.css">
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js"></script>
+  <style>
+    :root{
+      color-scheme:dark;
+      --bg:#1e1e1e;--bg2:#252526;--bg3:#2d2d30;--bg4:#333;
+      --border:#3c3c3c;--text:#ccc;--text2:#858585;--accent:#0e639c;
+      --accent-h:#1177bb;--green:#4ec9b0;--red:#f48771;--blue:#569cd6;
+      --font-size:13px;--chat-font:14px;
+    }
+    *{box-sizing:border-box}
+    html,body{margin:0;height:100dvh;overflow:hidden;background:var(--bg);color:var(--text);font:var(--font-size)/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+    button,input,textarea,select{font:inherit;color:inherit}
+    button{cursor:pointer}
+
+    .app{display:grid;grid-template-columns:240px 1fr 380px;grid-template-rows:40px 1fr 22px;height:100dvh;grid-template-areas:"top top top" "side editor chat" "status status status"}
+    .app.chat-collapsed{grid-template-columns:240px 1fr 0}
+    .app.side-collapsed{grid-template-columns:0 1fr 380px}
+    .app.side-collapsed.chat-collapsed{grid-template-columns:0 1fr 0}
+
+    .topbar{grid-area:top;display:flex;align-items:center;gap:8px;padding:0 10px;background:var(--bg3);border-bottom:1px solid var(--border)}
+    .topbar .brand{font-weight:600;color:#fff;display:flex;align-items:center;gap:7px;font-size:13px;letter-spacing:.3px}
+    .topbar .brand svg{color:var(--blue)}
+    .topbar .spacer{flex:1}
+    .topbar button{background:transparent;border:1px solid transparent;border-radius:4px;padding:4px 8px;color:var(--text);display:inline-flex;align-items:center;gap:5px;font-size:12px}
+    .topbar button:hover{background:var(--bg4)}
+    .topbar button.primary{background:var(--accent);border-color:var(--accent)}
+    .topbar button.primary:hover{background:var(--accent-h)}
+    .mode-toggle{display:inline-flex;border:1px solid var(--border);border-radius:4px;overflow:hidden}
+    .mode-toggle button{border:0;border-radius:0;padding:4px 10px}
+    .mode-toggle button.active{background:var(--accent);color:#fff}
+
+    .sidebar{grid-area:side;background:var(--bg2);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden}
+    .sidebar-head{padding:8px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text2);display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border)}
+    .tree{flex:1;overflow:auto;padding:4px 0}
+    .tree-item{padding:3px 10px;cursor:pointer;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:6px;color:var(--text)}
+    .tree-item:hover{background:var(--bg3)}
+    .tree-item.active{background:var(--accent);color:#fff}
+    .tree-item .ext{color:var(--text2);font-size:10px}
+    .tree-item.active .ext{color:#cfe}
+
+    .editor-area{grid-area:editor;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+    .tabs{display:flex;background:var(--bg2);border-bottom:1px solid var(--border);overflow-x:auto;min-height:35px}
+    .tab{display:flex;align-items:center;gap:6px;padding:0 12px;height:35px;border-right:1px solid var(--border);background:var(--bg2);color:var(--text2);font-size:12px;cursor:pointer;white-space:nowrap}
+    .tab.active{background:var(--bg);color:#fff;border-top:1px solid var(--accent)}
+    .tab .close{border:0;background:transparent;color:var(--text2);padding:0 3px;font-size:14px;line-height:1}
+    .tab .close:hover{color:#fff;background:var(--bg4);border-radius:3px}
+    .editor-host{flex:1;overflow:hidden;position:relative}
+    .editor-host .cm-editor{height:100%;font-size:var(--font-size)}
+    .editor-host .cm-scroller{font-family:"JetBrains Mono","Fira Code",Consolas,monospace}
+    .empty-editor{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--text2);font-size:13px;flex-direction:column;gap:8px}
+
+    .chat-panel{grid-area:chat;background:var(--bg2);border-left:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden}
+    .chat-head{padding:8px 12px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text2)}
+    .chat-head select,.chat-head button{background:var(--bg3);border:1px solid var(--border);border-radius:3px;padding:2px 6px;font-size:11px;color:var(--text)}
+    .conv-list{padding:6px;border-bottom:1px solid var(--border);max-height:120px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+    .conv-item{padding:4px 8px;border-radius:3px;font-size:11px;cursor:pointer;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;justify-content:space-between;gap:6px}
+    .conv-item:hover{background:var(--bg3)}
+    .conv-item.active{background:var(--bg3);color:#fff}
+    .conv-item .del{opacity:0;border:0;background:none;color:var(--text2);padding:0 3px;border-radius:3px}
+    .conv-item:hover .del{opacity:1}
+    .conv-item .del:hover{color:var(--red)}
+
+    .messages{flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:10px}
+    .msg{font-size:var(--chat-font);line-height:1.55;overflow-wrap:anywhere}
+    .msg.user{background:var(--bg3);padding:8px 10px;border-radius:6px;align-self:flex-end;max-width:90%}
+    .msg.assistant{color:var(--text)}
+    .msg.assistant p{margin:0 0 8px}.msg.assistant p:last-child{margin:0}
+    .msg.assistant pre{background:#0d0d0d;border:1px solid var(--border);border-radius:4px;padding:8px;overflow:auto;font-size:12px}
+    .msg.assistant code{background:#2a2a2a;padding:1px 4px;border-radius:3px;font-size:12px}
+    .msg.assistant pre code{background:transparent;padding:0}
+    .msg.assistant a{color:#4ea1f0}
+    .status-line{display:flex;align-items:center;gap:6px;padding:4px 8px;font-size:11px;color:var(--text2);background:var(--bg3);border-radius:4px;align-self:flex-start}
+    .status-line .spinner{width:10px;height:10px;border:2px solid #555;border-top-color:var(--blue);border-radius:50%;animation:spin .8s linear infinite}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    .vision-block{background:#20262e;border-left:3px solid var(--blue);padding:8px 10px;border-radius:4px;font-size:12px;color:#b8c8d8;white-space:pre-wrap}
+    .vision-block strong{color:var(--blue);display:block;margin-bottom:4px;font-size:11px;text-transform:uppercase;letter-spacing:.5px}
+
+    .patch-card{border:1px solid var(--border);border-radius:6px;overflow:hidden;background:var(--bg);margin:6px 0}
+    .patch-head{display:flex;align-items:center;justify-content:space-between;padding:6px 10px;background:var(--bg3);font-size:12px;border-bottom:1px solid var(--border)}
+    .patch-head .path{font-family:monospace;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+    .patch-head .actions{display:flex;gap:4px;margin-left:8px}
+    .patch-head .actions button{padding:3px 8px;border-radius:3px;font-size:11px;border:1px solid var(--border);background:var(--bg4)}
+    .patch-head .actions .apply{background:var(--accent);border-color:var(--accent);color:#fff}
+    .patch-head .actions .apply:hover{background:var(--accent-h)}
+    .patch-head .actions .reject:hover{background:#4a2b2b;color:var(--red)}
+    .patch-diff{max-height:280px;overflow:auto;font-family:monospace;font-size:11.5px;line-height:1.45;background:#1a1a1a;padding:6px 0}
+    .patch-diff .line{display:flex;padding:0 8px;white-space:pre}
+    .patch-diff .ln{color:#555;width:34px;flex-shrink:0;text-align:right;padding-right:8px;user-select:none}
+    .patch-diff .add{background:#1e3a24;color:#b5e6b5}
+    .patch-diff .del{background:#3a1e1e;color:#e6b5b5}
+    .patch-diff .ctx{color:#888}
+    .patch-diff .hunk{color:#569cd6;background:#1e2a3a;font-weight:600}
+    .patch-diff .empty{color:var(--text2);padding:6px 10px;font-style:italic}
+
+    .composer{padding:8px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:6px}
+    .composer textarea{width:100%;min-height:56px;max-height:160px;resize:none;padding:8px;border:1px solid var(--border);border-radius:4px;background:var(--bg);outline:0;font-size:var(--chat-font);color:#eee}
+    .composer textarea:focus{border-color:var(--accent)}
+    .composer .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+    .composer .row button{padding:5px 10px;border-radius:4px;border:1px solid var(--border);background:var(--bg3);font-size:12px}
+    .composer .row button:hover{background:var(--bg4)}
+    .composer .row .send{background:var(--accent);border-color:var(--accent);color:#fff;margin-left:auto}
+    .composer .row .send:hover{background:var(--accent-h)}
+    .composer .row .send:disabled{opacity:.5;cursor:not-allowed}
+    .composer .row .send.busy{background:#b71c1c;border-color:#b71c1c}
+    .composer .hint{font-size:10.5px;color:var(--text2);display:flex;justify-content:space-between}
+    .chip{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;background:var(--bg3);border:1px solid var(--border);border-radius:10px;font-size:11px;color:var(--text2)}
+    .chip button{border:0;background:none;color:var(--text2);padding:0 2px}
+    .chip button:hover{color:var(--red)}
+    .image-preview-list{display:flex;gap:6px;flex-wrap:wrap}
+    .image-preview-item{position:relative;width:52px;height:52px;border:1px solid var(--border);border-radius:4px;overflow:hidden}
+    .image-preview-item img{width:100%;height:100%;object-fit:cover}
+    .image-preview-item button{position:absolute;top:1px;right:1px;width:16px;height:16px;border:0;border-radius:50%;background:#000c;color:#fff;font-size:11px;line-height:1;padding:0}
+
+    .statusbar{grid-area:status;display:flex;align-items:center;gap:14px;padding:0 12px;background:var(--accent);color:#fff;font-size:11px}
+    .statusbar .item{display:flex;align-items:center;gap:4px}
+    .statusbar .right{margin-left:auto;display:flex;gap:14px}
+
+    .toast{position:fixed;bottom:36px;left:50%;transform:translateX(-50%);padding:8px 14px;background:var(--bg3);border:1px solid var(--border);border-radius:4px;font-size:12px;display:none;z-index:100}
+    .toast.show{display:block}
+
+    @media(max-width:900px){
+      .app{grid-template-columns:0 1fr 340px}
+      .app .sidebar{position:fixed;z-index:5;left:0;top:40px;bottom:22px;width:240px}
+      .app.side-open{grid-template-columns:0 1fr 340px}
+    }
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <button id="toggle-side" title="Árbol de archivos">☰</button>
+      <div class="brand">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg>
+        Code Studio
+      </div>
+      <div class="mode-toggle" role="group" aria-label="Modo">
+        <button id="mode-chat" class="active" title="Chat normal">Chat</button>
+        <button id="mode-edit" title="Edición de archivos (Copilot)">Editar</button>
+      </div>
+      <div class="spacer"></div>
+      <button id="refresh-tree" title="Recargar árbol">↻</button>
+      <button id="save-file" class="primary" title="Guardar (Ctrl+S)">Guardar</button>
+      <button id="toggle-chat" title="Mostrar/ocultar chat">💬</button>
+    </header>
+
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-head"><span>Explorador</span><span id="tree-root"></span></div>
+      <div class="tree" id="tree"></div>
+    </aside>
+
+    <section class="editor-area">
+      <div class="tabs" id="tabs"></div>
+      <div class="editor-host" id="editor-host">
+        <div class="empty-editor" id="empty-editor">
+          <div>Abre un archivo del explorador</div>
+          <div style="font-size:11px">o pide al chat que edite el código</div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="chat-panel" id="chat-panel">
+      <div class="chat-head">
+        <span>Asistente</span>
+        <button id="new-chat" title="Nueva conversación">+ Nuevo</button>
+      </div>
+      <div class="conv-list" id="conv-list"></div>
+      <div class="messages" id="messages"></div>
+      <div class="composer">
+        <div class="image-preview-list" id="image-preview-list"></div>
+        <div id="attach-chips"></div>
+        <textarea id="message-input" placeholder="Pide cambios o haz preguntas… (@ruta para referenciar archivo)"></textarea>
+        <div class="row">
+          <button id="attach-text" title="Adjuntar texto/código">📎</button>
+          <button id="attach-image" title="Adjuntar imagen">🖼</button>
+          <input type="file" id="file-input-text" multiple hidden>
+          <input type="file" id="file-input-image" accept="image/jpeg,image/png,image/webp" multiple hidden>
+          <span class="hint" id="composer-hint">Enter envía · Shift+Enter línea</span>
+          <button id="send-btn" class="send" disabled>Enviar</button>
+        </div>
+      </div>
+    </aside>
+
+    <footer class="statusbar">
+      <div class="item" id="status-file">Sin archivo</div>
+      <div class="item" id="status-lang"></div>
+      <div class="right">
+        <div class="item" id="status-mode">Modo: Chat</div>
+        <div class="item">UTF-8</div>
+      </div>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <script>
+    window.APP_CONFIG = {
+      apiBase: '',
+      defaultSystemPrompt: 'Eres un asistente experto en código. Responde con claridad y usa código limpio cuando sea útil.'
+    };
+  </script>
+</body>
+</html>
