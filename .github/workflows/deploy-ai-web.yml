@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      OLLAMA_MODEL: qwen2.5-coder:14b
+      OLLAMA_MODEL: qwen2.5-coder:3b
       OLLAMA_VISION_MODEL: qwen2.5vl:3b
       OLLAMA_HOST: 127.0.0.1:11434
       OLLAMA_KEEP_ALIVE: '0'
@@ -35,22 +35,9 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          cache: pip
-          cache-dependency-path: requirements.txt
-
-      - name: Cache Ollama models
-        uses: actions/cache@v4
-        with:
-          path: ~/.ollama/models
-          key: ${{ runner.os }}-ollama-coder14b-qwen2.5vl3b-v3
-
-      - name: Cache SQLite (workspace activo + conversaciones)
-        uses: actions/cache@v4
-        with:
-          path: chat_history.db
-          key: chat-db-${{ github.run_id }}
-          restore-keys: |
-            chat-db-
+          # Eliminamos el cache de pip también para limpiar del todo
+          # cache: pip
+          # cache-dependency-path: requirements.txt
 
       - name: Bootstrap (instala Ollama, modelos, Flask y ngrok)
         run: python bootstrap.py
