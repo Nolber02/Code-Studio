@@ -179,7 +179,29 @@ def is_text_file(path: Path) -> bool:
         return True
     return path.suffix.lower() in TEXT_EXTENSIONS
 
+@app.after_request
+def add_chat_ui_enhancements(response):
+    if response.mimetype == 'text/html' and response.status_code == 200:
+        html = response.get_data(as_text=True)
+        scripts = (
+            '<script src="/static/editor.js" defer></script>'
+            '<script src="/static/chat.js" defer></script>'
+            '<script src="/static/chat-enhancements.js" defer></script>'
+            '<script src="/static/multimodal.js" defer></script>'
+        )
+        if '</body>' in html and '/static/editor.js' not in html:
+            response.set_data(html.replace('</body>', f'{scripts}</body>'))
+    return response
 
+
+@app.errorhandler(RequestEntityTooLarge)
+def too_large(_error):
+    return jsonify({'error': 'La solicitud supera el límite de 15 MB.'}), 413
+
+
+@app.get('/')
+def index():
+    return render_template('index.html')
 # ---------------------------------------------------------------------------
 # Workspace endpoints
 # ---------------------------------------------------------------------------
