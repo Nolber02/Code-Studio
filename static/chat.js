@@ -352,12 +352,10 @@
     if (!text && !attachedFiles.length && !attachedImages.length) return;
     if (!currentConvId) return;
 
-    // Adjuntar archivos como bloques de contexto
-    if (attachedFiles.length) {
-      const fileText = attachedFiles.map(f =>
-        `--- Archivo: ${f.filename} ---\n${f.content}\n--- Fin del archivo ---`
-      ).join('\n\n');
-      text = `${text ? text + '\n\n' : ''}Analiza estos archivos:\n\n${fileText}`;
+    // Si el modo edición está activo, exigir workspace abierto
+    if (window.EditorApp?.getMode?.() === 'edit' && !window.EditorApp?.getWorkspaceRoot?.()) {
+      window.notify?.('Abre una carpeta antes de usar el modo edición.');
+      return;
     }
 
     // Referencias @ruta
@@ -504,6 +502,7 @@
       setBusy(false);
       updateSendButton();
       await loadConversations(currentConvId);
+	  await window.EditorApp?.loadTree?.();
     }
   }
 
