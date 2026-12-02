@@ -30,6 +30,8 @@
     .topbar{grid-area:top;display:flex;align-items:center;gap:8px;padding:0 10px;background:var(--bg3);border-bottom:1px solid var(--border)}
     .topbar .brand{font-weight:600;color:#fff;display:flex;align-items:center;gap:7px;font-size:13px;letter-spacing:.3px}
     .topbar .brand svg{color:var(--blue)}
+    .topbar .workspace-name{font-size:12px;color:var(--text2);max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-left:1px solid var(--border);padding-left:10px;margin-left:6px}
+    .topbar .workspace-name.has-ws{color:var(--green)}
     .topbar .spacer{flex:1}
     .topbar button{background:transparent;border:1px solid transparent;border-radius:4px;padding:4px 8px;color:var(--text);display:inline-flex;align-items:center;gap:5px;font-size:12px}
     .topbar button:hover{background:var(--bg4)}
@@ -41,12 +43,20 @@
 
     .sidebar{grid-area:side;background:var(--bg2);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden}
     .sidebar-head{padding:8px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text2);display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border)}
+    .sidebar-head .tree-actions{display:flex;gap:2px}
+    .sidebar-head .tree-actions button{
+      background:transparent;border:0;color:var(--text2);
+      padding:2px 5px;border-radius:3px;font-size:12px;line-height:1
+    }
+    .sidebar-head .tree-actions button:hover{background:var(--bg4);color:#fff}
     .tree{flex:1;overflow:auto;padding:4px 0}
-    .tree-item{padding:3px 10px;cursor:pointer;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:6px;color:var(--text)}
+    .tree-item{display:flex;align-items:center;gap:4px;padding:2px 6px;font-size:12px;cursor:pointer;user-select:none;white-space:nowrap;overflow:hidden;color:var(--text)}
     .tree-item:hover{background:var(--bg3)}
+    .tree-item .twisty{width:10px;font-size:9px;color:var(--text2);flex-shrink:0;text-align:center;cursor:pointer}
+    .tree-item .icon{font-size:11px;flex-shrink:0}
+    .tree-item .label{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .tree-item.active{background:var(--accent);color:#fff}
-    .tree-item .ext{color:var(--text2);font-size:10px}
-    .tree-item.active .ext{color:#cfe}
+    .tree-item.active .twisty{color:#cfe}
 
     .editor-area{grid-area:editor;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
     .tabs{display:flex;background:var(--bg2);border-bottom:1px solid var(--border);overflow-x:auto;min-height:35px}
@@ -57,7 +67,8 @@
     .editor-host{flex:1;overflow:hidden;position:relative}
     .editor-host .cm-editor{height:100%;font-size:var(--font-size)}
     .editor-host .cm-scroller{font-family:"JetBrains Mono","Fira Code",Consolas,monospace}
-    .empty-editor{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--text2);font-size:13px;flex-direction:column;gap:8px}
+    .empty-editor{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--text2);font-size:13px;flex-direction:column;gap:8px;text-align:center;padding:20px}
+    .empty-editor .open-ws-btn{margin-top:8px;padding:6px 14px;border-radius:4px;border:1px solid var(--accent);background:var(--accent);color:#fff;font-size:12px}
 
     .chat-panel{grid-area:chat;background:var(--bg2);border-left:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden}
     .chat-head{padding:8px 12px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text2)}
@@ -99,7 +110,6 @@
     .patch-diff .add{background:#1e3a24;color:#b5e6b5}
     .patch-diff .del{background:#3a1e1e;color:#e6b5b5}
     .patch-diff .ctx{color:#888}
-    .patch-diff .hunk{color:#569cd6;background:#1e2a3a;font-weight:600}
     .patch-diff .empty{color:var(--text2);padding:6px 10px;font-style:italic}
 
     .composer{padding:8px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:6px}
@@ -128,6 +138,39 @@
     .toast{position:fixed;bottom:36px;left:50%;transform:translateX(-50%);padding:8px 14px;background:var(--bg3);border:1px solid var(--border);border-radius:4px;font-size:12px;display:none;z-index:100}
     .toast.show{display:block}
 
+    .ctx-menu{
+      position:fixed;z-index:200;min-width:170px;
+      background:var(--bg3);border:1px solid var(--border);border-radius:4px;
+      padding:3px 0;box-shadow:0 4px 14px #000a;font-size:12px
+    }
+    .ctx-item{padding:5px 12px;cursor:pointer;white-space:nowrap;color:var(--text)}
+    .ctx-item:hover{background:var(--accent);color:#fff}
+    .ctx-item.danger{color:var(--red)}
+    .ctx-item.danger:hover{background:#4a2b2b;color:var(--red)}
+
+    /* Modal abrir carpeta */
+    .modal-backdrop{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:150}
+    .modal-backdrop.show{display:flex}
+    .modal{background:var(--bg2);border:1px solid var(--border);border-radius:6px;width:min(680px,92vw);max-height:80vh;display:flex;flex-direction:column;box-shadow:0 10px 40px #000a}
+    .modal-head{padding:10px 14px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center}
+    .modal-head h3{margin:0;font-size:13px;color:#fff;font-weight:600}
+    .modal-head .close-x{border:0;background:transparent;color:var(--text2);font-size:18px;line-height:1}
+    .modal-body{padding:10px 14px;overflow:auto;flex:1;min-height:240px}
+    .path-bar{display:flex;gap:6px;margin-bottom:8px}
+    .path-bar input{flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:4px;background:var(--bg);font-size:12px;color:#eee}
+    .path-bar button{padding:6px 10px;border:1px solid var(--border);border-radius:4px;background:var(--bg3);font-size:12px}
+    .browse-list{display:flex;flex-direction:column;gap:2px}
+    .browse-item{padding:5px 8px;border-radius:3px;font-size:12px;cursor:pointer;display:flex;align-items:center;gap:6px}
+    .browse-item:hover{background:var(--bg3)}
+    .browse-item .name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .browse-item.disabled{opacity:.5;cursor:default}
+    .modal-foot{padding:10px 14px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:space-between;align-items:center}
+    .modal-foot .recent{font-size:11px;color:var(--text2);max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .modal-foot .actions{display:flex;gap:6px}
+    .modal-foot button{padding:6px 12px;border-radius:4px;border:1px solid var(--border);background:var(--bg3);font-size:12px}
+    .modal-foot button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+    .modal-foot button.primary:hover{background:var(--accent-h)}
+
     @media(max-width:900px){
       .app{grid-template-columns:0 1fr 340px}
       .app .sidebar{position:fixed;z-index:5;left:0;top:40px;bottom:22px;width:240px}
@@ -143,6 +186,8 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg>
         Code Studio
       </div>
+      <button id="open-workspace" title="Abrir carpeta">📂 Abrir carpeta</button>
+      <span class="workspace-name" id="workspace-name">Sin carpeta abierta</span>
       <div class="mode-toggle" role="group" aria-label="Modo">
         <button id="mode-chat" class="active" title="Chat normal">Chat</button>
         <button id="mode-edit" title="Edición de archivos (Copilot)">Editar</button>
@@ -154,7 +199,14 @@
     </header>
 
     <aside class="sidebar" id="sidebar">
-      <div class="sidebar-head"><span>Explorador</span><span id="tree-root"></span></div>
+      <div class="sidebar-head">
+        <span>Explorador</span>
+        <span class="tree-actions">
+          <button id="new-file-btn"   title="Nuevo archivo">📄+</button>
+          <button id="new-folder-btn" title="Nueva carpeta">📁+</button>
+          <button id="refresh-tree2"  title="Recargar">↻</button>
+        </span>
+      </div>
       <div class="tree" id="tree"></div>
     </aside>
 
@@ -162,8 +214,8 @@
       <div class="tabs" id="tabs"></div>
       <div class="editor-host" id="editor-host">
         <div class="empty-editor" id="empty-editor">
-          <div>Abre un archivo del explorador</div>
-          <div style="font-size:11px">o pide al chat que edite el código</div>
+          <div id="empty-msg">Abre una carpeta para empezar</div>
+          <button class="open-ws-btn" id="empty-open-ws">📂 Abrir carpeta</button>
         </div>
       </div>
     </section>
@@ -201,6 +253,32 @@
   </div>
 
   <div class="toast" id="toast" role="status"></div>
+
+  <!-- Modal abrir carpeta -->
+  <div class="modal-backdrop" id="open-ws-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Abrir carpeta</h3>
+        <button class="close-x" id="open-ws-close" title="Cerrar">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="path-bar">
+          <button id="browse-home" title="Ir al home">🏠</button>
+          <button id="browse-up" title="Subir">⬆</button>
+          <input type="text" id="browse-path" placeholder="/ruta/a/carpeta">
+          <button id="browse-go">Ir</button>
+        </div>
+        <div class="browse-list" id="browse-list"></div>
+      </div>
+      <div class="modal-foot">
+        <span class="recent" id="recent-ws"></span>
+        <div class="actions">
+          <button id="open-ws-cancel">Cancelar</button>
+          <button id="open-ws-confirm" class="primary">Abrir esta carpeta</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <script>
     window.APP_CONFIG = {
