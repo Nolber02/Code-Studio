@@ -4,25 +4,17 @@ Aprovisiona y arranca la app completa (Ollama + Flask + ngrok) de forma
 multiplataforma. Pensado para ejecutarse como `python bootstrap.py` en
 GitHub Actions, pero funciona igual en local.
 
-Responsabilidades:
-  1. Detectar el SO y la arquitectura.
-  2. Instalar dependencias Python (opcional, --skip-pip).
-  3. Instalar Ollama si no está disponible.
-  4. Arrancar `ollama serve` en segundo plano y esperar readiness.
-  5. Descargar los modelos configurados.
-  6. Arrancar Flask en segundo plano y verificar /api/conversations.
-  7. Instalar y arrancar ngrok (opcional si falta NGROK_AUTH_TOKEN).
-  8. Esperar señales / mantener el proceso padre vivo.
+El workspace (carpeta de proyecto) ya NO se configura aquí: se elige desde
+la UI con el botón "Abrir carpeta" y queda persistido en SQLite.
 
-Variables de entorno soportadas (todas opcionales salvo donde se indica):
+Variables de entorno soportadas:
   OLLAMA_MODEL, OLLAMA_VISION_MODEL
   OLLAMA_HOST             (default 127.0.0.1:11434)
   OLLAMA_KEEP_ALIVE, OLLAMA_MAX_LOADED_MODELS, OLLAMA_NUM_PARALLEL
   PORT                    (default 5000)
-  PROJECT_ROOT            (default cwd)
   OLLAMA_API_KEY, TAVILY_API_KEY
   NGROK_AUTH_TOKEN        (necesario si se quiere túnel público)
-  NGROK_STATIC_URL        (opcional, p.ej. https://foo.ngrok-free.app)
+  NGROK_STATIC_URL        (opcional)
   SKIP_PIP                (1 para saltar pip install)
   SKIP_NGROK              (1 para no arrancar ngrok)
   LOG_DIR                 (default <tmp>/ai-web-logs)
@@ -42,16 +34,13 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-# ---------------------------------------------------------------------------
-# Configuración
-# ---------------------------------------------------------------------------
+APP_DIR = Path(__file__).resolve().parent
 
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5-coder:14b")
 VISION_MODEL = os.environ.get("OLLAMA_VISION_MODEL", "qwen2.5vl:3b")
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "127.0.0.1:11434")
 PORT = int(os.environ.get("PORT", "5000"))
-PROJECT_ROOT = Path(os.environ.get("PROJECT_ROOT", os.getcwd())).resolve()
 
 NGROK_AUTH_TOKEN = os.environ.get("NGROK_AUTH_TOKEN", "").strip()
 NGROK_STATIC_URL = os.environ.get("NGROK_STATIC_URL", "").strip()
@@ -70,10 +59,6 @@ IS_WINDOWS = platform.system().lower().startswith("win")
 IS_MACOS = platform.system().lower() == "darwin"
 IS_LINUX = platform.system().lower() == "linux"
 
-# ---------------------------------------------------------------------------
-# Utilidades
-# ---------------------------------------------------------------------------
-
 
 def log(msg: str) -> None:
     print(f"[bootstrap] {msg}", flush=True)
@@ -82,12 +67,7 @@ def log(msg: str) -> None:
 def run(cmd, check=True, env=None, cwd=None, capture=False):
     log("$ " + " ".join(str(c) for c in cmd))
     return subprocess.run(
-        cmd,
-        check=check,
-        env=env,
-        cwd=cwd,
-        text=True,
-        capture_output=capture,
+        cmd, check=check, env=env, cwd=cwd, text=True, capture_output=capture,
     )
 
 
@@ -96,11 +76,7 @@ def popen(cmd, log_path: Path, env=None, cwd=None):
     fh = open(log_path, "ab")
     log(f"-> {log_path}  ({' '.join(str(c) for c in cmd)})")
     return subprocess.Popen(
-        cmd,
-        stdout=fh,
-        stderr=subprocess.STDOUT,
-        env=env,
-        cwd=cwd,
+        cmd, stdout=fh, stderr=subprocess.STDOUT, env=env, cwd=cwd,
     )
 
 
@@ -126,7 +102,6 @@ def find_executable(name: str) -> str | None:
 
 
 def ensure_ollama_bin() -> str:
-    """Devuelve la ruta al binario de ollama, instalándolo si hace falta."""
     existing = find_executable("ollama")
     if existing:
         log(f"Ollama ya instalado: {existing}")
@@ -136,11 +111,8 @@ def ensure_ollama_bin() -> str:
     if IS_LINUX:
         run(["bash", "-c", "curl -fsSL https://ollama.com/install.sh | sh"])
     elif IS_MACOS:
-        # Homebrew es la vía más simple en runners macOS
         if not find_executable("brew"):
-            raise SystemExit(
-                "macOS sin Homebrew. Instala Ollama manualmente o añade brew."
-            )
+            raise SystemExit("macOS sin Homebrew. Instala Ollama manualmente o añade brew.")
         run(["brew", "install", "ollama"])
     elif IS_WINDOWS:
         url = "https://ollama.com/download/OllamaSetup.exe"
@@ -148,7 +120,6 @@ def ensure_ollama_bin() -> str:
             installer = Path(td) / "OllamaSetup.exe"
             log(f"Descargando {url}")
             urllib.request.urlretrieve(url, installer)
-            # Instalación silenciosa
             run([str(installer), "/SILENT"])
     else:
         raise SystemExit(f"SO no soportado: {platform.system()}")
@@ -163,7 +134,7 @@ def ensure_pip_deps() -> None:
     if SKIP_PIP:
         log("SKIP_PIP=1, no se instalan dependencias Python")
         return
-    req = PROJECT_ROOT / "requirements.txt"
+    req = APP_DIR / "requirements.txt"
     if not req.exists():
         log("No hay requirements.txt, se omite pip install")
         return
@@ -182,7 +153,7 @@ def ollama_env(base_env: dict) -> dict:
 
 def start_ollama(ollama_bin: str) -> subprocess.Popen:
     env = ollama_env(os.environ)
-    proc = popen([ollama_bin, "serve"], OLLAMA_LOG, env=env, cwd=str(PROJECT_ROOT))
+    proc = popen([ollama_bin, "serve"], OLLAMA_LOG, env=env, cwd=str(APP_DIR))
     wait_until(f"http://{OLLAMA_HOST}/api/tags", attempts=60, delay=2.0, label="Ollama")
     return proc
 
@@ -198,18 +169,15 @@ def pull_models(ollama_bin: str, env: dict) -> None:
 def start_flask() -> subprocess.Popen:
     env = dict(os.environ)
     env.setdefault("PORT", str(PORT))
-    env.setdefault("PROJECT_ROOT", str(PROJECT_ROOT))
     proc = popen(
         [sys.executable, "app.py"],
         FLASK_LOG,
         env=env,
-        cwd=str(PROJECT_ROOT),
+        cwd=str(APP_DIR),
     )
     wait_until(
         f"http://127.0.0.1:{PORT}/api/conversations",
-        attempts=60,
-        delay=2.0,
-        label="Flask",
+        attempts=60, delay=2.0, label="Flask",
     )
     return proc
 
@@ -267,20 +235,15 @@ def start_ngrok(ngrok_bin: str) -> subprocess.Popen:
     return proc
 
 
-# ---------------------------------------------------------------------------
-# Orquestación
-# ---------------------------------------------------------------------------
-
-
 def main() -> int:
     log(f"Sistema: {platform.system()} {platform.machine()} / Python {sys.version.split()[0]}")
-    log(f"PROJECT_ROOT={PROJECT_ROOT}")
+    log(f"APP_DIR={APP_DIR}")
     log(f"LOG_DIR={LOG_DIR}")
+    log("Workspace: se elige desde la UI (botón 'Abrir carpeta').")
 
     ensure_pip_deps()
 
-    # Sanity check del código Python
-    run([sys.executable, "-m", "compileall", "-q", "app.py"], cwd=str(PROJECT_ROOT))
+    run([sys.executable, "-m", "compileall", "-q", "app.py"], cwd=str(APP_DIR))
 
     ollama_bin = ensure_ollama_bin()
     ollama_env_vars = ollama_env(os.environ)
@@ -311,8 +274,6 @@ def main() -> int:
     if ngrok_proc:
         log(f"  ngrok   pid={ngrok_proc.pid}   log={NGROK_LOG}")
 
-    # El script permanece vivo mientras los procesos clave sigan en pie.
-    # Si alguno muere, se propaga el código de salida para que el CI falle.
     try:
         while True:
             for name, proc, log_path in (
