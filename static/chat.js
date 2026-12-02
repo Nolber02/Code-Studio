@@ -6,8 +6,8 @@
   let conversations = [];
   let abortController = null;
   let isBusy = false;
-  let attachedFiles = [];   // {filename, content, truncated}
-  let attachedImages = [];  // {file, url}
+  let attachedFiles = [];
+  let attachedImages = [];
 
   async function api(url, opts = {}) {
     const res = await fetch(url, opts);
@@ -40,7 +40,6 @@
     m.scrollTop = m.scrollHeight;
   }
 
-  // ---------------------------------------------------------------- Markdown
   function escapeHtml(text) {
     const n = document.createElement('span');
     n.textContent = text;
@@ -60,7 +59,6 @@
     });
   }
 
-  // ---------------------------------------------------------------- Conversations
   async function loadConversations(preferredId = null) {
     try {
       const res = await api('/api/conversations');
@@ -151,7 +149,6 @@
     return el;
   }
 
-  // ---------------------------------------------------------------- Attachments
   function renderAttachments() {
     const chips = $('attach-chips');
     chips.replaceChildren();
@@ -223,9 +220,7 @@
     });
   }
 
-  // ---------------------------------------------------------------- Patch rendering
   function parseUnifiedDiff(oldText, newText) {
-    // diff simple línea a línea (no LCS completo, suficiente para preview)
     const oldLines = oldText.split('\n');
     const newLines = newText.split('\n');
     const out = [];
@@ -306,18 +301,8 @@
     applyBtn.addEventListener('click', async () => {
       try {
         if (patch.kind === 'delete') {
-          await api('/api/fs/delete', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ path: patch.file, patch_id: patch.id }),
-          });
-          window.EditorApp?.openFile?.(patch.file).catch(() => {});
+          window.notify?.('Borrado de archivos locales no implementado en esta versión.');
         } else {
-          await api('/api/fs/write', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ path: patch.file, content: patch.new, patch_id: patch.id }),
-          });
           await window.EditorApp?.applyPatchToEditor?.(patch.file, patch.new);
         }
         actions.replaceChildren();
@@ -326,7 +311,6 @@
         done.style.fontSize = '11px';
         done.textContent = '✓ Aplicado';
         actions.append(done);
-        window.EditorApp?.loadTree?.();
       } catch (e) {
         window.notify?.(`No se pudo aplicar: ${e.message}`);
       }
@@ -344,7 +328,6 @@
     return card;
   }
 
-  // ---------------------------------------------------------------- Send
   async function sendMessage() {
     if (isBusy) { abortController?.abort(); return; }
     const input = $('message-input');
@@ -352,21 +335,39 @@
     if (!text && !attachedFiles.length && !attachedImages.length) return;
     if (!currentConvId) return;
 
-    // Si el modo edición está activo, exigir workspace abierto
     if (window.EditorApp?.getMode?.() === 'edit' && !window.EditorApp?.getWorkspaceRoot?.()) {
       window.notify?.('Abre una carpeta antes de usar el modo edición.');
       return;
     }
 
-    // Referencias @ruta
-    const refs = [...text.matchAll(/@([\w./-]+)/g)].map(m => m[1]);
+    if (attachedFiles.length) {
+      const fileText = attachedFiles.map(f =>
+        `--- Archivo: ${f.filename} ---\n${f.content}\n--- Fin del archivo ---`
+      ).join('\n\n');
+      text = `${text ? text + '\n\n' : ''}Analiza estos archivos:\n\n${fileText}`;
+    }
+
+    // Recopilar contexto local para el servidor
+    let fileContent = '';
+    let fileTree = '';
+    const activePath = window.EditorApp?.getActivePath?.();
+    
+    if (window.EditorApp?.getMode?.() === 'edit') {
+      if (activePath && window.EditorApp?.getCurrentFileContent) {
+        fileContent = window.EditorApp.getCurrentFileContent();
+      }
+      if (window.EditorApp?.getProjectTree) {
+        fileTree = window.EditorApp.getProjectTree();
+      }
+    }
 
     const payload = {
       conv_id: currentConvId,
       message: text,
       edit_mode: window.EditorApp?.getMode?.() === 'edit',
-      open_path: window.EditorApp?.getActivePath?.() || null,
-      referenced_paths: refs,
+      open_path: activePath || null,
+      file_content: fileContent,
+      file_tree: fileTree,
       system_prompt: window.APP_CONFIG?.defaultSystemPrompt,
       temperature: window.EditorApp?.getMode?.() === 'edit' ? 0.2 : 0.7,
     };
@@ -392,7 +393,6 @@
     renderAttachments();
     updateSendButton();
 
-    // Mostrar en el chat el mensaje del usuario (sin el contenido completo de archivos)
     const displayText = text.replace(/--- Archivo:[\s\S]*?--- Fin del archivo ---/g, '').trim()
       || `[${filesBackup.length} archivo(s)] ${filesBackup.map(f => f.filename).join(', ')}`;
     const userEl = appendMessage('user', displayText);
@@ -457,7 +457,6 @@
               assistantEl.append(vision);
             } else if (data.type === 'token') {
               patchBuffer += data.content;
-              // filtrar bloques <<< ... >>>
               let cleaned = patchBuffer
                 .replace(/<<<PATCH[\s\S]*?<<<END>>>/g, '')
                 .replace(/<<<DELETE[^>]*>>>/g, '');
@@ -465,10 +464,8 @@
                 fullText += cleaned;
                 lineDirty = true;
                 patchBuffer = patchBuffer.slice(patchBuffer.length - (patchBuffer.length - cleaned.length));
-                // re-render
                 const bubble = document.createElement('div');
                 renderMarkdown(bubble, fullText);
-                // limpiar assistantEl excepto status/vision
                 [...assistantEl.children].forEach(c => {
                   if (c !== statusEl && !c.classList.contains('vision-block') && !c.classList.contains('patch-card')) {
                     c.remove();
@@ -502,11 +499,9 @@
       setBusy(false);
       updateSendButton();
       await loadConversations(currentConvId);
-	  await window.EditorApp?.loadTree?.();
     }
   }
 
-  // ---------------------------------------------------------------- Init
   document.addEventListener('DOMContentLoaded', () => {
     $('send-btn').addEventListener('click', sendMessage);
     $('message-input').addEventListener('input', updateSendButton);
